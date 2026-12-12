@@ -1,33 +1,35 @@
-// Emberbound hand-in program (Node 22, standard library only).
+// Emberbound — entry hand-in program.
 //
-// The game itself is the static site under game/ (open game/index.html in a
-// desktop browser; it makes no network request). This program copies game/
-// and screenshots/ beside this file into the output directory — /output in
-// the grader, or $MAKEFUN_OUTPUT_DIR locally — and writes dossier.json there
-// with the vendored make.fun library, which is the summary the judge reads.
+// What this does, in order:
+//   1. Copies the playable game (the static site under `game/`, sitting
+//      next to this file) into the output directory.
+//   2. Copies `screenshots/` across as well, when that folder is present.
+//   3. Builds the submission dossier for whatever landed in the output
+//      directory and stores it there as `dossier.json`.
 //
-// Local check:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-// Play locally: node serve.ts   (then open http://localhost:8080)
+// The output directory comes from the MAKEFUN_OUTPUT_DIR environment
+// variable, falling back to /output when the variable is not set.
+//
+// To try it locally:
+//
+//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+//
+// Everything here is local file work using only the Node standard
+// library; nothing reaches out over the network, and the game itself
+// is plain static files under `game/`.
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+import {
+  buildDossier,
+  DossierError,
+  type DossierCaps,
+} from './vendor/makefun-game.ts';
 
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) {
-  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
-}
-
-// The scorer's caps: at most 4 screenshots, none over 256 KiB; game/ holds
-// at most 993 entries / 48 MiB, no path over 1000 bytes; the dossier's text
-// budget is 160 KiB. Emberbound sits far inside every one of them.
-const caps: DossierCaps = {
+// Size and count limits the dossier builder must enforce.
+const limits: DossierCaps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
   game_max_files: 993,
@@ -35,17 +37,40 @@ const caps: DossierCaps = {
   game_path_max_bytes: 1000,
 };
 
-try {
-  const dossier = buildDossier(out, caps);
-  writeFileSync(join(out, 'dossier.json'), dossier);
-  console.log(
-    `Emberbound handed in: game/, screenshots/ and dossier.json ` +
-    `(${dossier.length.toLocaleString('en-US')} bytes) written to ${out}`,
-  );
-} catch (err) {
-  if (!(err instanceof DossierError)) throw err;
-  // The grader keeps a run's output from us, so this local message is where
-  // a refusal (oversized screenshot, too many files, …) is meant to be read.
-  console.error(`main.ts: no dossier.json written: buildDossier refuses this entry: ${err.message}`);
-  process.exitCode = 1;
+function handIn(): void {
+  const entryDir = dirname(fileURLToPath(import.meta.url));
+  const destination = process.env.MAKEFUN_OUTPUT_DIR || '/output';
+
+  mkdirSync(destination, { recursive: true });
+
+  // The game always ships; screenshots are included only if captured.
+  cpSync(join(entryDir, 'game'), join(destination, 'game'), {
+    recursive: true,
+  });
+  const shotsSource = join(entryDir, 'screenshots');
+  if (existsSync(shotsSource)) {
+    cpSync(shotsSource, join(destination, 'screenshots'), {
+      recursive: true,
+    });
+  }
+
+  try {
+    const dossier = buildDossier(destination, limits);
+    writeFileSync(join(destination, 'dossier.json'), dossier);
+    console.log(
+      `Emberbound hand-in complete: dossier.json (${dossier.length} bytes) ` +
+        `written to ${destination}`,
+    );
+  } catch (err) {
+    if (err instanceof DossierError) {
+      console.error(
+        `Emberbound hand-in failed; no dossier was written: ${err.message}`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    throw err;
+  }
 }
+
+handIn();
